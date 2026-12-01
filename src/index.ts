@@ -11,23 +11,21 @@ export interface RequestHeaders {
   "cache-control"?: string | undefined;
   "if-modified-since"?: string | undefined;
   "if-none-match"?: string | undefined;
-  [name: string]: string | string[] | undefined;
 }
 
-export type ResponseHeaders = Record<
-  string,
-  string | string[] | number | undefined
->;
+export interface ResponseHeaders {
+  getHeader(name: string): string | string[] | number | undefined;
+}
 
 /**
  * Check freshness of the response using request and response headers.
  */
 export function fresh(
   reqHeaders: RequestHeaders,
-  resHeaders: ResponseHeaders,
+  res: ResponseHeaders,
 ): boolean {
-  const modifiedSince = reqHeaders["if-modified-since"];
   const noneMatch = reqHeaders["if-none-match"];
+  const modifiedSince = noneMatch ? undefined : reqHeaders["if-modified-since"];
 
   // unconditional request
   if (!modifiedSince && !noneMatch) {
@@ -44,14 +42,10 @@ export function fresh(
 
   // if-none-match takes precedence over if-modified-since
   if (noneMatch) {
-    if (noneMatch === "*") {
-      return true;
-    }
-    const etag = resHeaders.etag;
+    if (noneMatch === "*") return true;
 
-    if (!etag) {
-      return false;
-    }
+    const etag = res.getHeader("etag");
+    if (!etag) return false;
 
     const matches = parseTokenList(noneMatch);
     for (let i = 0; i < matches.length; i++) {
@@ -65,7 +59,7 @@ export function fresh(
   }
 
   // If-Modified-Since is the only remaining condition.
-  const lastModified = resHeaders["last-modified"];
+  const lastModified = res.getHeader("last-modified");
   return (
     !!modifiedSince &&
     !!lastModified &&

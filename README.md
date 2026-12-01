@@ -24,9 +24,11 @@ $ npm install fresh
 import { fresh } from "fresh";
 ```
 
-### fresh(reqHeaders, resHeaders)
+### fresh(reqHeaders, res)
 
-Check freshness of the response using request and response headers.
+Check freshness of the response using a lowercase-keyed request headers
+object and a response object with a `getHeader(name)` method. The method
+receives a lowercase header name and returns `undefined` for a missing header.
 
 When the response is still "fresh" in the client's cache `true` is
 returned, otherwise `false` is returned to indicate that the client
@@ -57,10 +59,18 @@ links to further reading on this Safari bug.
 
 ```js
 const reqHeaders = { "if-none-match": '"foo"' };
-fresh(reqHeaders, { etag: '"bar"' });
+const headers = { etag: '"bar"' };
+const res = {
+  getHeader(name) {
+    return headers[name];
+  },
+};
+
+fresh(reqHeaders, res);
 // => false
 
-fresh(reqHeaders, { etag: '"foo"' });
+headers.etag = '"foo"';
+fresh(reqHeaders, res);
 // => true
 ```
 
@@ -74,7 +84,7 @@ const server = createServer(function (req, res) {
   // perform server logic
   // ... including adding ETag / Last-Modified response headers
 
-  if (isFresh(req, res)) {
+  if (fresh(req.headers, res)) {
     // client has a fresh copy of resource
     res.statusCode = 304;
     res.end();
@@ -86,14 +96,23 @@ const server = createServer(function (req, res) {
   res.end("hello, world!");
 });
 
-function isFresh(req, res) {
-  return fresh(req.headers, {
-    etag: res.getHeader("ETag"),
-    "last-modified": res.getHeader("Last-Modified"),
-  });
-}
-
 server.listen(3000);
+```
+
+### Using with Fetch
+
+```js
+const reqHeaders = {
+  "if-none-match": request.headers.get("if-none-match") ?? undefined,
+  "if-modified-since": request.headers.get("if-modified-since") ?? undefined,
+  "cache-control": request.headers.get("cache-control") ?? undefined,
+};
+
+const isFresh = fresh(reqHeaders, {
+  getHeader(name) {
+    return response.headers.get(name) ?? undefined;
+  },
+});
 ```
 
 ## License

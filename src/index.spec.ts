@@ -1,12 +1,50 @@
-import { describe, expect, it } from "vitest";
-import { fresh } from "./index.js";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { describe, expect, it, vi } from "vitest";
+import { fresh, type ResponseHeaders } from "./index.js";
 
-describe("fresh(reqHeaders, resHeaders)", function () {
+describe("fresh(reqHeaders, res)", function () {
+  it("accepts Node.js request headers and a server response", function () {
+    const req = new IncomingMessage(new Socket());
+    req.headers["if-none-match"] = '"foo"';
+
+    const res = new ServerResponse(req);
+    res.setHeader("ETag", '"foo"');
+
+    expect(fresh(req.headers, res)).toBe(true);
+  });
+
+  it.each([
+    { reqHeaders: {}, expected: false },
+    { reqHeaders: { "if-none-match": "*" }, expected: true },
+    {
+      reqHeaders: { "if-none-match": '"foo"', "cache-control": "no-cache" },
+      expected: false,
+    },
+  ])(
+    "skips response header reads for $reqHeaders",
+    function ({ reqHeaders, expected }) {
+      const getHeader = vi.fn(() => undefined);
+      expect(fresh(reqHeaders, { getHeader })).toBe(expected);
+      expect(getHeader).not.toHaveBeenCalled();
+    },
+  );
+
+  it("calls getHeader with the response as its receiver", function () {
+    const res = {
+      etag: '"foo"',
+      getHeader(name: string) {
+        return name === "etag" ? this.etag : undefined;
+      },
+    };
+    expect(fresh({ "if-none-match": '"foo"' }, res)).toBe(true);
+  });
+
   describe("when a non-conditional GET is performed", function () {
     it("should be stale", function () {
       const reqHeaders = {};
-      const resHeaders = {};
-      expect(fresh(reqHeaders, resHeaders)).toBe(false);
+      const res = response({});
+      expect(fresh(reqHeaders, res)).toBe(false);
     });
   });
 
@@ -14,30 +52,30 @@ describe("fresh(reqHeaders, resHeaders)", function () {
     describe("when ETags match", function () {
       it("should be fresh", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
     describe("when ETags mismatch", function () {
       it("should be stale", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
-        const resHeaders = { etag: '"bar"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({ etag: '"bar"' });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
     describe("when at least one matches", function () {
       it("should be fresh", function () {
         const reqHeaders = { "if-none-match": ' "bar" , "foo"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it("should be fresh when the list is separated with tabs", function () {
         const reqHeaders = { "if-none-match": '"bar",\t"foo"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it.each([
@@ -45,8 +83,8 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         ['"bar","foo"', "without whitespace after commas"],
       ])("should match %s %s", function (noneMatch) {
         const reqHeaders = { "if-none-match": noneMatch };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
@@ -59,8 +97,8 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         "should match %s against %s as %s",
         function (noneMatch, etag, expected) {
           const reqHeaders = { "if-none-match": noneMatch };
-          const resHeaders = { etag };
-          expect(fresh(reqHeaders, resHeaders)).toBe(expected);
+          const res = response({ etag });
+          expect(fresh(reqHeaders, res)).toBe(expected);
         },
       );
     });
@@ -68,50 +106,50 @@ describe("fresh(reqHeaders, resHeaders)", function () {
     describe("when etag is missing", function () {
       it("should be stale", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
-        const resHeaders = {};
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({});
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
     describe("when ETag is weak", function () {
       it("should be fresh on exact match", function () {
         const reqHeaders = { "if-none-match": 'W/"foo"' };
-        const resHeaders = { etag: 'W/"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: 'W/"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it("should be fresh on strong match", function () {
         const reqHeaders = { "if-none-match": 'W/"foo"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
     describe("when ETag is strong", function () {
       it("should be fresh on exact match", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it("should be fresh on weak match", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
-        const resHeaders = { etag: 'W/"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: 'W/"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
     describe("when * is given", function () {
       it("should be fresh", function () {
         const reqHeaders = { "if-none-match": "*" };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it("should get ignored if not only value", function () {
         const reqHeaders = { "if-none-match": '*, "bar"' };
-        const resHeaders = { etag: '"foo"' };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
   });
@@ -122,8 +160,10 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         const reqHeaders = {
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = { "last-modified": "Sat, 01 Jan 2000 01:00:00 GMT" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({
+          "last-modified": "Sat, 01 Jan 2000 01:00:00 GMT",
+        });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
@@ -132,16 +172,20 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         const reqHeaders = {
           "if-modified-since": "Sat, 01 Jan 2000 01:00:00 GMT",
         };
-        const resHeaders = { "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({
+          "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
+        });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
 
       it("should be fresh when Last-Modified equals If-Modified-Since", function () {
         const reqHeaders = {
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = { "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        const res = response({
+          "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
+        });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
@@ -150,16 +194,18 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         const reqHeaders = {
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = {};
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({});
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
     describe("with invalid If-Modified-Since date", function () {
       it("should be stale", function () {
         const reqHeaders = { "if-modified-since": "foo" };
-        const resHeaders = { "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({
+          "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
+        });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
@@ -168,8 +214,8 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         const reqHeaders = {
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = { "last-modified": "foo" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({ "last-modified": "foo" });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
   });
@@ -181,11 +227,11 @@ describe("fresh(reqHeaders, resHeaders)", function () {
           "if-none-match": '"foo"',
           "if-modified-since": "Sat, 01 Jan 2000 01:00:00 GMT",
         };
-        const resHeaders = {
+        const res = response({
           etag: '"foo"',
           "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
-        };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
@@ -195,11 +241,11 @@ describe("fresh(reqHeaders, resHeaders)", function () {
           "if-none-match": '"foo"',
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = {
+        const res = response({
           etag: '"foo"',
           "last-modified": "Sat, 01 Jan 2000 01:00:00 GMT",
-        };
-        expect(fresh(reqHeaders, resHeaders)).toBe(true);
+        });
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
 
@@ -209,11 +255,11 @@ describe("fresh(reqHeaders, resHeaders)", function () {
           "if-none-match": '"foo"',
           "if-modified-since": "Sat, 01 Jan 2000 01:00:00 GMT",
         };
-        const resHeaders = {
+        const res = response({
           etag: '"bar"',
           "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
-        };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
 
@@ -223,11 +269,11 @@ describe("fresh(reqHeaders, resHeaders)", function () {
           "if-none-match": '"foo"',
           "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT",
         };
-        const resHeaders = {
+        const res = response({
           etag: '"bar"',
           "last-modified": "Sat, 01 Jan 2000 01:00:00 GMT",
-        };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
   });
@@ -235,8 +281,8 @@ describe("fresh(reqHeaders, resHeaders)", function () {
   describe("when requested with Cache-Control: no-cache", function () {
     it("should be stale", function () {
       const reqHeaders = { "cache-control": " no-cache" };
-      const resHeaders = {};
-      expect(fresh(reqHeaders, resHeaders)).toBe(false);
+      const res = response({});
+      expect(fresh(reqHeaders, res)).toBe(false);
     });
 
     describe("when ETags match", function () {
@@ -247,8 +293,8 @@ describe("fresh(reqHeaders, resHeaders)", function () {
             "cache-control": cacheControl,
             "if-none-match": '"foo"',
           };
-          const resHeaders = { etag: '"foo"' };
-          expect(fresh(reqHeaders, resHeaders)).toBe(false);
+          const res = response({ etag: '"foo"' });
+          expect(fresh(reqHeaders, res)).toBe(false);
         },
       );
     });
@@ -259,8 +305,10 @@ describe("fresh(reqHeaders, resHeaders)", function () {
           "cache-control": " no-cache",
           "if-modified-since": "Sat, 01 Jan 2000 01:00:00 GMT",
         };
-        const resHeaders = { "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT" };
-        expect(fresh(reqHeaders, resHeaders)).toBe(false);
+        const res = response({
+          "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
+        });
+        expect(fresh(reqHeaders, res)).toBe(false);
       });
     });
   });
@@ -271,8 +319,16 @@ describe("fresh(reqHeaders, resHeaders)", function () {
         "cache-control": "max-age=0",
         "if-none-match": '"foo"',
       };
-      const resHeaders = { etag: '"foo"' };
-      expect(fresh(reqHeaders, resHeaders)).toBe(true);
+      const res = response({ etag: '"foo"' });
+      expect(fresh(reqHeaders, res)).toBe(true);
     });
   });
 });
+
+function response(headers: Record<string, string>): ResponseHeaders {
+  return {
+    getHeader(name) {
+      return headers[name];
+    },
+  };
+}
