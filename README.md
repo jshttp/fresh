@@ -4,7 +4,7 @@
 [![NPM Downloads][downloads-image]][downloads-url]
 [![Node.js Version][node-version-image]][node-version-url]
 [![Build Status][ci-image]][ci-url]
-[![Test Coverage][coveralls-image]][coveralls-url]
+[![Test Coverage][coverage-image]][coverage-url]
 
 HTTP response freshness testing
 
@@ -21,7 +21,7 @@ $ npm install fresh
 ## API
 
 ```js
-var fresh = require('fresh')
+import { fresh } from "fresh";
 ```
 
 ### fresh(reqHeaders, resHeaders)
@@ -55,63 +55,58 @@ links to further reading on this Safari bug.
 
 ### API usage
 
-<!-- eslint-disable no-redeclare -->
-
 ```js
-var reqHeaders = { 'if-none-match': '"foo"' }
-var resHeaders = { etag: '"bar"' }
-fresh(reqHeaders, resHeaders)
+const reqHeaders = { "if-none-match": '"foo"' };
+fresh(reqHeaders, { etag: '"bar"' });
 // => false
 
-var reqHeaders = { 'if-none-match': '"foo"' }
-var resHeaders = { etag: '"foo"' }
-fresh(reqHeaders, resHeaders)
+fresh(reqHeaders, { etag: '"foo"' });
 // => true
 ```
 
 ### Using with Node.js http server
 
 ```js
-var fresh = require('fresh')
-var http = require('http')
+import { createServer } from "node:http";
+import { fresh } from "fresh";
 
-var server = http.createServer(function (req, res) {
+const server = createServer(function (req, res) {
   // perform server logic
   // ... including adding ETag / Last-Modified response headers
 
   if (isFresh(req, res)) {
     // client has a fresh copy of resource
-    res.statusCode = 304
-    res.end()
-    return
+    res.statusCode = 304;
+    res.end();
+    return;
   }
 
   // send the resource
-  res.statusCode = 200
-  res.end('hello, world!')
-})
+  res.statusCode = 200;
+  res.end("hello, world!");
+});
 
-function isFresh (req, res) {
+function isFresh(req, res) {
   return fresh(req.headers, {
-    etag: res.getHeader('ETag'),
-    'last-modified': res.getHeader('Last-Modified')
-  })
+    etag: res.getHeader("ETag"),
+    "last-modified": res.getHeader("Last-Modified"),
+  });
 }
 
-server.listen(3000)
+server.listen(3000);
 ```
 
 ## License
 
 [MIT](LICENSE)
 
-[ci-image]: https://img.shields.io/github/workflow/status/jshttp/fresh/ci/master?label=ci
+[ci-image]: https://img.shields.io/github/actions/workflow/status/jshttp/fresh/ci.yml?branch=master&label=ci
 [ci-url]: https://github.com/jshttp/fresh/actions/workflows/ci.yml
 [npm-image]: https://img.shields.io/npm/v/fresh.svg
 [npm-url]: https://npmjs.org/package/fresh
 [node-version-image]: https://img.shields.io/node/v/fresh.svg
 [node-version-url]: https://nodejs.org/en/
-[coveralls-image]: https://img.shields.io/coveralls/jshttp/fresh/master.svg
-[coveralls-url]: https://coveralls.io/r/jshttp/fresh?branch=master
+[coverage-image]: https://img.shields.io/codecov/c/gh/jshttp/fresh
+[coverage-url]: https://codecov.io/gh/jshttp/fresh
 [downloads-image]: https://img.shields.io/npm/dm/fresh.svg
 [downloads-url]: https://npmjs.org/package/fresh
