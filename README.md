@@ -40,7 +40,7 @@ The `PreconditionHeaders` type includes `if-match` and `if-unmodified-since`. `p
 
 For a GET with `Range`, call `rangeFresh()` after checking for `412` and `304`. It returns `true` if `If-Range` is absent or matches the selected representation. If it returns `false`, ignore `Range` and send the full representation.
 
-An ETag must match exactly and be strong. To allow an HTTP-date match, pass `{ lastModifiedIsStrong: true }` when the caller knows the response’s `Last-Modified` is a [strong validator](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2). The date must match exactly.
+An ETag must match exactly and be strong. Characters inside the quotes are compared as supplied. To allow an HTTP-date match, pass `{ lastModifiedIsStrong: true }` when the caller knows the response’s `Last-Modified` is a [strong validator](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2). The date must match exactly.
 
 The `RangeHeaders` type includes `if-range`. `rangeFresh()` reads the response’s `etag` or `last-modified` header as needed.
 

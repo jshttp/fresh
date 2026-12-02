@@ -18,8 +18,6 @@ const ASCTIME_DATE =
 const GMT = 0x676d74;
 const TICKS_PER_DAY = 24 * 60 * 61;
 
-const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
-
 export type HeaderValue =
   string | readonly string[] | number | null | undefined;
 
@@ -124,8 +122,13 @@ export function rangeFresh(
 
   const ifRange = singleHeader(value);
   if (ifRange === undefined) return false;
-  if (STRONG_ETAG.test(ifRange)) {
-    return ifRange === singleHeader(res.getHeader("etag"));
+
+  // Supports strong etags only.
+  if (ifRange.charCodeAt(0) === DOUBLE_QUOTE) {
+    return (
+      ifRange.indexOf('"', 1) === ifRange.length - 1 &&
+      ifRange === singleHeader(res.getHeader("etag"))
+    );
   }
 
   if (!options?.lastModifiedIsStrong) return false;
