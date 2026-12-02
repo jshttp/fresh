@@ -49,6 +49,8 @@ export interface PreconditionHeaders {
 }
 
 export interface RangeHeaders {
+  /** The requested range, which the caller processes separately. */
+  range?: HeaderValue;
   /**
    * A single strong ETag or HTTP-date. An exact match lets the caller continue
    * processing Range. Date matching requires `lastModifiedIsStrong`.
@@ -97,7 +99,7 @@ export function preconditionFailed(
   );
 }
 
-export interface RangeFreshOptions {
+export interface AllowsRangeOptions {
   /**
    * Allow an exact date match for If-Range. Set this to true only when the
    * representation could not have changed twice in the second indicated by
@@ -110,12 +112,12 @@ export interface RangeFreshOptions {
 }
 
 /**
- * Return true when If-Range allows the caller to process Range.
+ * Return true when If-Range is absent or matches the selected representation.
  */
-export function rangeFresh(
+export function allowsRange(
   reqHeaders: RangeHeaders,
   res: Response,
-  options?: RangeFreshOptions,
+  options?: AllowsRangeOptions,
 ): boolean {
   const value = reqHeaders["if-range"];
   if (value == null) return true;

@@ -3,9 +3,9 @@ import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
+  allowsRange,
   fresh,
   preconditionFailed,
-  rangeFresh,
   type Response,
 } from "./index.js";
 
@@ -766,7 +766,7 @@ describe("preconditionFailed(reqHeaders, res)", function () {
   });
 });
 
-describe("rangeFresh(reqHeaders, res)", function () {
+describe("allowsRange(reqHeaders, res)", function () {
   const date = "Sat, 01 Jan 2000 00:00:00 GMT";
   const strongDate = { lastModifiedIsStrong: true };
 
@@ -774,10 +774,19 @@ describe("rangeFresh(reqHeaders, res)", function () {
     "allows Range without If-Range in %j",
     function (reqHeaders) {
       const getHeader = vi.fn(() => undefined);
-      expect(rangeFresh(reqHeaders, { getHeader })).toBe(true);
+      expect(allowsRange(reqHeaders, { getHeader })).toBe(true);
       expect(getHeader).not.toHaveBeenCalled();
     },
   );
+
+  it("allows a request with Range as its only header", function () {
+    const req = new IncomingMessage(new Socket());
+    req.headers.range = "bytes=0-99";
+    const getHeader = vi.fn(() => undefined);
+
+    expect(allowsRange(req.headers, { getHeader })).toBe(true);
+    expect(getHeader).not.toHaveBeenCalled();
+  });
 
   it.each([
     { value: '"foo,bar"', etag: '"foo,bar"', expected: true },
@@ -801,7 +810,7 @@ describe("rangeFresh(reqHeaders, res)", function () {
   ])(
     "checks If-Range $value against ETag $etag",
     function ({ value, etag, expected }) {
-      expect(rangeFresh({ "if-range": value }, response({ etag }))).toBe(
+      expect(allowsRange({ "if-range": value }, response({ etag }))).toBe(
         expected,
       );
     },
@@ -832,7 +841,7 @@ describe("rangeFresh(reqHeaders, res)", function () {
     "checks If-Range $value against strong Last-Modified $lastModified",
     function ({ value, lastModified, expected }) {
       expect(
-        rangeFresh(
+        allowsRange(
           { "if-range": value },
           response({ "last-modified": lastModified }),
           strongDate,
@@ -843,7 +852,7 @@ describe("rangeFresh(reqHeaders, res)", function () {
 
   it("requires the caller to establish that Last-Modified is strong", function () {
     const getHeader = vi.fn(() => date);
-    expect(rangeFresh({ "if-range": date }, { getHeader })).toBe(false);
+    expect(allowsRange({ "if-range": date }, { getHeader })).toBe(false);
     expect(getHeader).not.toHaveBeenCalled();
   });
 });

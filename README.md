@@ -17,7 +17,7 @@ $ npm install fresh
 ## API
 
 ```js
-import { fresh, preconditionFailed, rangeFresh } from "fresh";
+import { allowsRange, fresh, preconditionFailed } from "fresh";
 ```
 
 Check freshness of the response using a lowercase-keyed request headers object and a response object with a `getHeader(name)` method. The method uses lowercase header names. A header value of `null` or `undefined` is treated as missing on both the request and response.
@@ -36,13 +36,13 @@ Check the GET and HEAD validators that can lead to `412 Precondition Failed`. Re
 
 The `PreconditionHeaders` type includes `if-match` and `if-unmodified-since`. `preconditionFailed()` reads the response’s `etag` or `last-modified` header as needed.
 
-### rangeFresh(reqHeaders, res, options?)
+### allowsRange(reqHeaders, res, options?)
 
-For a GET with `Range`, call `rangeFresh()` after checking for `412` and `304`. It returns `true` if `If-Range` is absent or matches the selected representation. If it returns `false`, ignore `Range` and send the full representation.
+For a GET with `Range`, call `allowsRange()` after checking for `412` and `304`. It returns `true` if `If-Range` is absent or matches the selected representation. If it returns `true`, process `Range` as usual. If it returns `false`, ignore `Range` and send the full representation.
 
 An ETag must match exactly and be strong. Characters inside the quotes are compared as supplied. To allow an HTTP-date match, pass `{ lastModifiedIsStrong: true }` when the caller knows the response’s `Last-Modified` is a [strong validator](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2). The date must match exactly.
 
-The `RangeHeaders` type includes `if-range`. `rangeFresh()` reads the response’s `etag` or `last-modified` header as needed.
+The `RangeHeaders` type accepts `range` and `if-range`. `allowsRange()` checks `If-Range` and reads the response’s `etag` or `last-modified` header as needed.
 
 ## Example
 
