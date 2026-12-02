@@ -1,5 +1,5 @@
 import { describe, test } from "vitest";
-import { fresh, type ResponseHeaders } from "./index.js";
+import { fresh, type Response } from "./index.js";
 
 const _fresh = fresh;
 
@@ -45,7 +45,7 @@ describe("If-Modified-Since", () => {
   });
 });
 
-function response(headers: Record<string, string>): ResponseHeaders {
+function response(headers: Record<string, string>): Response {
   return {
     getHeader(name) {
       return headers[name];

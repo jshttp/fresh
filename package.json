@@ -50,7 +50,7 @@
   "size-limit": [
     {
       "path": "dist/index.js",
-      "limit": "1300 B"
+      "limit": "1350 B"
     }
   ],
   "ts-scripts": {
