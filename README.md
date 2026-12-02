@@ -42,7 +42,7 @@ For a GET with `Range`, call `allowsRange()` after checking for `412` and `304`.
 
 An ETag must match exactly and be strong. Characters inside the quotes are compared as supplied. To allow an HTTP-date match, pass `{ lastModifiedIsStrong: true }` when the caller knows the response’s `Last-Modified` is a [strong validator](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2). The date must match exactly.
 
-The `RangeHeaders` type accepts `range` and `if-range`. `allowsRange()` checks `If-Range` and reads the response’s `etag` or `last-modified` header as needed.
+The `RangeHeaders` type accepts `if-range`. `allowsRange()` checks `If-Range` and reads the response’s `etag` or `last-modified` header as needed.
 
 ## Example
 

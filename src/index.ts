@@ -21,6 +21,7 @@ const TICKS_PER_DAY = 24 * 60 * 61;
 export type HeaderValue =
   string | readonly string[] | number | null | undefined;
 
+/** Lowercase request headers read by {@link fresh} when checking for a 304. */
 export interface FreshHeaders {
   /**
    * An HTTP-date. The response is fresh if Last-Modified is at or before this
@@ -34,6 +35,7 @@ export interface FreshHeaders {
   "if-none-match"?: HeaderValue;
 }
 
+/** Lowercase request headers read by {@link preconditionFailed} when checking for a 412. */
 export interface PreconditionHeaders {
   /**
    * An ETag list or `*`. The precondition passes if an ETag matches using strong
@@ -48,9 +50,8 @@ export interface PreconditionHeaders {
   "if-unmodified-since"?: HeaderValue;
 }
 
+/** Lowercase request headers read by {@link allowsRange} when evaluating If-Range. */
 export interface RangeHeaders {
-  /** The requested range, which the caller processes separately. */
-  range?: HeaderValue;
   /**
    * A single strong ETag or HTTP-date. An exact match lets the caller continue
    * processing Range. Date matching requires `lastModifiedIsStrong`.
@@ -58,18 +59,26 @@ export interface RangeHeaders {
   "if-range"?: HeaderValue;
 }
 
+/**
+ * A lowercase-keyed request header map, such as Node.js `req.headers` or
+ * `req.headersDistinct`. Each helper reads only the fields it needs.
+ */
+export type Headers = Readonly<Record<string, HeaderValue>>;
+
+/** A response that provides validators through a header getter. */
 export interface Response {
+  /** Read `etag` or `last-modified` by its lowercase name as needed. */
   getHeader(name: string): HeaderValue;
 }
 
 /**
  * Check freshness of the response using request and response headers.
  */
-export function fresh(reqHeaders: FreshHeaders, res: Response): boolean {
-  const noneMatch = listHeader(reqHeaders["if-none-match"]);
+export function fresh(headers: FreshHeaders | Headers, res: Response): boolean {
+  const noneMatch = listHeader(headers["if-none-match"]);
   if (noneMatch !== undefined) return matchesTag(noneMatch, res, false);
 
-  const modifiedSince = singleHeader(reqHeaders["if-modified-since"]);
+  const modifiedSince = singleHeader(headers["if-modified-since"]);
   if (modifiedSince === undefined) return false;
 
   const lastModified = singleHeader(res.getHeader("last-modified"));
@@ -83,13 +92,13 @@ export function fresh(reqHeaders: FreshHeaders, res: Response): boolean {
  * Return true when a GET or HEAD precondition calls for a 412 response.
  */
 export function preconditionFailed(
-  reqHeaders: PreconditionHeaders,
+  headers: PreconditionHeaders | Headers,
   res: Response,
 ): boolean {
-  const match = listHeader(reqHeaders["if-match"]);
+  const match = listHeader(headers["if-match"]);
   if (match !== undefined) return !matchesTag(match, res, true);
 
-  const unmodifiedSince = singleHeader(reqHeaders["if-unmodified-since"]);
+  const unmodifiedSince = singleHeader(headers["if-unmodified-since"]);
   if (unmodifiedSince === undefined) return false;
 
   const lastModified = singleHeader(res.getHeader("last-modified"));
@@ -115,11 +124,11 @@ export interface AllowsRangeOptions {
  * Return true when If-Range is absent or matches the selected representation.
  */
 export function allowsRange(
-  reqHeaders: RangeHeaders,
+  headers: RangeHeaders | Headers,
   res: Response,
   options?: AllowsRangeOptions,
 ): boolean {
-  const value = reqHeaders["if-range"];
+  const value = headers["if-range"];
   if (value == null) return true;
 
   const ifRange = singleHeader(value);
