@@ -6,13 +6,9 @@
 [![Build Status][ci-image]][ci-url]
 [![Test Coverage][coverage-image]][coverage-url]
 
-HTTP response freshness testing
+HTTP response freshness testing.
 
 ## Installation
-
-This is a [Node.js](https://nodejs.org/en/) module available through the
-[npm registry](https://www.npmjs.com/). Installation is done using the
-[`npm install` command](https://docs.npmjs.com/getting-started/installing-npm-packages-locally):
 
 ```
 $ npm install fresh
@@ -28,31 +24,13 @@ import { fresh } from "fresh";
 
 Check freshness of the response using a lowercase-keyed request headers
 object and a response object with a `getHeader(name)` method. The method
-receives a lowercase header name and returns `undefined` for a missing header.
+receives a lowercase header name. A header value of `null` or `undefined` is
+treated as missing on both the request and response.
 
-When the response is still "fresh" in the client's cache `true` is
-returned, otherwise `false` is returned to indicate that the client
-cache is now stale and the full response should be sent.
-
-A request with `Cache-Control: no-cache` can still get a `304 Not Modified`
-response when its validator matches. A `304` successfully revalidates the
-stored response with the origin server. See
-[RFC 9111 §5.2.1.4](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.1.4).
-
-## Known Issues
-
-This module is designed to only follow the HTTP specifications, not
-to work-around all kinds of client bugs (especially since this module
-typically does not receive enough information to understand what the
-client actually is).
-
-There is a known issue that in certain versions of Safari, Safari
-will incorrectly make a request that allows this module to validate
-freshness of the resource even when Safari does not have a
-representation of the resource in the cache. The module
-[jumanji](https://www.npmjs.com/package/jumanji) can be used in
-an Express application to work-around this issue and also provides
-links to further reading on this Safari bug.
+`fresh()` returns `true` when the request validators allow a
+`304 Not Modified` for the selected representation. It returns `false`
+when the request has no validators or validation fails. The caller
+decides whether the request method and response status permit a `304`.
 
 ## Example
 
@@ -82,18 +60,21 @@ import { createServer } from "node:http";
 import { fresh } from "fresh";
 
 const server = createServer(function (req, res) {
-  // perform server logic
-  // ... including adding ETag / Last-Modified response headers
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { Allow: "GET, HEAD" });
+    res.end();
+    return;
+  }
 
-  if (fresh(req.headers, res)) {
-    // client has a fresh copy of resource
+  res.statusCode = 200;
+  res.setHeader("ETag", '"hello-world-v1"');
+
+  if (fresh(req.headersDistinct, res)) {
     res.statusCode = 304;
     res.end();
     return;
   }
 
-  // send the resource
-  res.statusCode = 200;
   res.end("hello, world!");
 });
 
@@ -104,13 +85,13 @@ server.listen(3000);
 
 ```js
 const reqHeaders = {
-  "if-none-match": request.headers.get("if-none-match") ?? undefined,
-  "if-modified-since": request.headers.get("if-modified-since") ?? undefined,
+  "if-none-match": request.headers.get("if-none-match"),
+  "if-modified-since": request.headers.get("if-modified-since"),
 };
 
 const isFresh = fresh(reqHeaders, {
   getHeader(name) {
-    return response.headers.get(name) ?? undefined;
+    return response.headers.get(name);
   },
 });
 ```
