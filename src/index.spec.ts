@@ -17,10 +17,6 @@ describe("fresh(reqHeaders, res)", function () {
   it.each([
     { reqHeaders: {}, expected: false },
     { reqHeaders: { "if-none-match": "*" }, expected: true },
-    {
-      reqHeaders: { "if-none-match": '"foo"', "cache-control": "no-cache" },
-      expected: false,
-    },
   ])(
     "skips response header reads for $reqHeaders",
     function ({ reqHeaders, expected }) {
@@ -287,20 +283,20 @@ describe("fresh(reqHeaders, res)", function () {
 
     describe("when ETags match", function () {
       it.each([" no-cache", " No-Cache"])(
-        "should be stale with %s",
+        "should be fresh with %s",
         function (cacheControl) {
           const reqHeaders = {
             "cache-control": cacheControl,
             "if-none-match": '"foo"',
           };
           const res = response({ etag: '"foo"' });
-          expect(fresh(reqHeaders, res)).toBe(false);
+          expect(fresh(reqHeaders, res)).toBe(true);
         },
       );
     });
 
     describe("when unmodified since the date", function () {
-      it("should be stale", function () {
+      it("should be fresh", function () {
         const reqHeaders = {
           "cache-control": " no-cache",
           "if-modified-since": "Sat, 01 Jan 2000 01:00:00 GMT",
@@ -308,20 +304,23 @@ describe("fresh(reqHeaders, res)", function () {
         const res = response({
           "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
         });
-        expect(fresh(reqHeaders, res)).toBe(false);
+        expect(fresh(reqHeaders, res)).toBe(true);
       });
     });
   });
 
   describe("when requested with Cache-Control without no-cache", function () {
-    it("should be fresh when ETags match", function () {
-      const reqHeaders = {
-        "cache-control": "max-age=0",
-        "if-none-match": '"foo"',
-      };
-      const res = response({ etag: '"foo"' });
-      expect(fresh(reqHeaders, res)).toBe(true);
-    });
+    it.each(["max-age=0", 'ext="a,no-cache,b"'])(
+      "should be fresh when ETags match with %s",
+      function (cacheControl) {
+        const reqHeaders = {
+          "cache-control": cacheControl,
+          "if-none-match": '"foo"',
+        };
+        const res = response({ etag: '"foo"' });
+        expect(fresh(reqHeaders, res)).toBe(true);
+      },
+    );
   });
 });
 

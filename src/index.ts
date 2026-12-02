@@ -5,8 +5,6 @@
  * MIT Licensed
  */
 
-const CACHE_CONTROL_NO_CACHE_REGEXP = /(?:^|,)\s*?no-cache\s*?(?:,|$)/i;
-
 export interface RequestHeaders {
   "cache-control"?: string | undefined;
   "if-modified-since"?: string | undefined;
@@ -29,14 +27,6 @@ export function fresh(
 
   // unconditional request
   if (!modifiedSince && !noneMatch) {
-    return false;
-  }
-
-  // Always return stale when Cache-Control: no-cache
-  // to support end-to-end reload requests
-  // https://tools.ietf.org/html/rfc2616#section-14.9.4
-  const cacheControl = reqHeaders["cache-control"];
-  if (cacheControl && CACHE_CONTROL_NO_CACHE_REGEXP.test(cacheControl)) {
     return false;
   }
 

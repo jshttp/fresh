@@ -34,9 +34,10 @@ When the response is still "fresh" in the client's cache `true` is
 returned, otherwise `false` is returned to indicate that the client
 cache is now stale and the full response should be sent.
 
-When a client sends the `Cache-Control: no-cache` request header to
-indicate an end-to-end reload request, this module will return `false`
-to make handling these requests transparent.
+A request with `Cache-Control: no-cache` can still get a `304 Not Modified`
+response when its validator matches. A `304` successfully revalidates the
+stored response with the origin server. See
+[RFC 9111 §5.2.1.4](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.1.4).
 
 ## Known Issues
 
@@ -105,7 +106,6 @@ server.listen(3000);
 const reqHeaders = {
   "if-none-match": request.headers.get("if-none-match") ?? undefined,
   "if-modified-since": request.headers.get("if-modified-since") ?? undefined,
-  "cache-control": request.headers.get("cache-control") ?? undefined,
 };
 
 const isFresh = fresh(reqHeaders, {
