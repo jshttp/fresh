@@ -5,10 +5,14 @@
  * MIT Licensed
  */
 
+const HTAB = 0x09;
+const SPACE = 0x20;
+const DOUBLE_QUOTE = 0x22;
+const COMMA = 0x2c;
+
 export interface RequestHeaders {
-  "cache-control"?: string | undefined;
-  "if-modified-since"?: string | undefined;
-  "if-none-match"?: string | undefined;
+  "if-modified-since"?: string | readonly string[] | undefined;
+  "if-none-match"?: string | readonly string[] | undefined;
 }
 
 export interface ResponseHeaders {
@@ -22,96 +26,89 @@ export function fresh(
   reqHeaders: RequestHeaders,
   res: ResponseHeaders,
 ): boolean {
-  const noneMatch = reqHeaders["if-none-match"];
-  const modifiedSince = noneMatch ? undefined : reqHeaders["if-modified-since"];
-
-  // unconditional request
-  if (!modifiedSince && !noneMatch) {
-    return false;
-  }
-
-  // if-none-match takes precedence over if-modified-since
-  if (noneMatch) {
+  const noneMatch = listHeader(reqHeaders["if-none-match"]);
+  if (noneMatch !== undefined) {
+    if (noneMatch === "") return false;
     if (noneMatch === "*") return true;
 
-    const etag = res.getHeader("etag");
-    if (!etag) return false;
-
-    const matches = parseTokenList(noneMatch);
-    for (let i = 0; i < matches.length; i++) {
-      const match = matches[i];
-      if (match === etag || match === "W/" + etag || "W/" + match === etag) {
-        return true;
-      }
-    }
-
+    const etag = singleHeader(res.getHeader("etag"));
+    if (typeof etag === "string") return hasTag(noneMatch, etag);
     return false;
   }
 
-  // If-Modified-Since is the only remaining condition.
-  const lastModified = res.getHeader("last-modified");
+  const modifiedSince = singleHeader(reqHeaders["if-modified-since"]);
+  if (typeof modifiedSince !== "string") return false;
+
+  const lastModified = singleHeader(res.getHeader("last-modified"));
   return (
-    !!modifiedSince &&
-    !!lastModified &&
+    typeof lastModified === "string" &&
     parseHttpDate(lastModified) <= parseHttpDate(modifiedSince)
   );
+}
+
+function listHeader(
+  value: string | readonly string[] | undefined,
+): string | undefined {
+  if (typeof value !== "object") return value;
+  return value.length === 1 ? value[0] : value.join(", ");
+}
+
+function singleHeader(
+  value: string | readonly string[] | number | undefined,
+): string | number | undefined {
+  if (typeof value !== "object") return value;
+  return value.length === 1 ? value[0] : undefined;
 }
 
 /**
  * Parse an HTTP date into a timestamp.
  */
-function parseHttpDate(date: string | string[] | number): number {
-  // Date.parse coerces outgoing header values to strings at runtime.
-  const timestamp = Date.parse(date as string);
+function parseHttpDate(date: string): number {
+  const timestamp = Date.parse(date);
 
   // Guard against libraries that patch Date.parse to return a Date.
   return typeof timestamp === "number" ? timestamp : NaN;
 }
 
-/**
- * Parse an HTTP entity-tag list.
- */
-function parseTokenList(str: string): string[] {
-  let end = 0;
-  const list: string[] = [];
-  let start = 0;
-  let inQuotes = false;
+function hasTag(field: string, etag: string): boolean {
+  const len = field.length;
+  const tag = etag.startsWith("W/") ? etag.slice(2) : etag;
 
-  // gather tokens
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
+  let matched = false;
+  let index = 0;
 
-    // RFC 9110 allows commas inside quoted entity-tags.
-    if (code === 0x22 /* " */) {
-      inQuotes = !inQuotes;
-      end = i + 1;
+  while (index < len) {
+    const code = field.charCodeAt(index);
+
+    // Skip optional whitespace and empty list elements.
+    if (code === HTAB || code === SPACE || code === COMMA) {
+      index++;
       continue;
     }
 
-    if (inQuotes) {
-      end = i + 1;
-      continue;
+    if (code !== DOUBLE_QUOTE) {
+      if (!field.startsWith('W/"', index)) return false;
+      index += 2;
     }
 
-    switch (code) {
-      case 0x09: /* HTAB */
-      case 0x20 /*   */:
-        if (start === end) {
-          start = end = i + 1;
-        }
-        break;
-      case 0x2c /* , */:
-        list.push(str.substring(start, end));
-        start = end = i + 1;
-        break;
-      default:
-        end = i + 1;
-        break;
+    const start = index;
+    index = field.indexOf('"', start + 1) + 1;
+    if (index === 0) return false;
+
+    // Fast path optimized return for single tags.
+    if (index === len) return matched || field.slice(start) === tag;
+
+    // Continue validating list boundaries after a match.
+    if (!matched) {
+      matched = index - start === tag.length && field.startsWith(tag, start);
+    }
+
+    while (index < len) {
+      const separator = field.charCodeAt(index++);
+      if (separator === COMMA) break;
+      if (separator !== HTAB && separator !== SPACE) return false;
     }
   }
 
-  // final token
-  list.push(str.substring(start, end));
-
-  return list;
+  return matched;
 }
