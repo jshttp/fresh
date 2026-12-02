@@ -30,6 +30,12 @@ Check freshness of the response using a lowercase-keyed request headers
 object and a response object with a `getHeader(name)` method. The method
 receives a lowercase header name and returns `undefined` for a missing header.
 
+Request validators can be strings or arrays of field values. Repeated
+`If-None-Match` lines form one ETag list. Repeated `If-Modified-Since` lines
+are ignored. A response validator must have a single value.
+The ETag matcher requires quoted tags, checks list boundaries, and compares
+tag contents as supplied.
+
 When the response is still "fresh" in the client's cache `true` is
 returned, otherwise `false` is returned to indicate that the client
 cache is now stale and the full response should be sent.

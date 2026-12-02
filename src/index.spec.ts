@@ -1,4 +1,5 @@
-import { IncomingMessage, ServerResponse } from "node:http";
+import { once } from "node:events";
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { fresh, type ResponseHeaders } from "./index.js";
@@ -12,6 +13,85 @@ describe("fresh(reqHeaders, res)", function () {
     res.setHeader("ETag", '"foo"');
 
     expect(fresh(req.headers, res)).toBe(true);
+  });
+
+  it("ignores repeated If-Modified-Since lines from a Node.js request", async function () {
+    const date = "Sat, 01 Jan 2000 00:00:00 GMT";
+    const socket = new Socket();
+    const server = createServer();
+    const request = once(server, "request") as Promise<
+      [IncomingMessage, ServerResponse]
+    >;
+
+    try {
+      server.emit("connection", socket);
+      socket.push(
+        "GET / HTTP/1.1\r\nHost: example.com\r\n" +
+          `If-Modified-Since: ${date}\r\nIf-Modified-Since: ${date}\r\n\r\n`,
+      );
+      const [req, res] = await request;
+      res.setHeader("Last-Modified", date);
+
+      expect(req.headersDistinct["if-modified-since"]).toEqual([date, date]);
+      expect(fresh(req.headers, res)).toBe(true);
+      expect(fresh(req.headersDistinct, res)).toBe(false);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  it.each([
+    { values: ['"other"', 'W/"foo,bar"'], expected: true },
+    { values: ["*"], expected: true },
+    { values: ["*", '"foo,bar"'], expected: false },
+    { values: ['"foo,bar"', "*"], expected: false },
+  ])("handles If-None-Match lines $values", function ({ values, expected }) {
+    expect(
+      fresh({ "if-none-match": values }, response({ etag: '"foo,bar"' })),
+    ).toBe(expected);
+  });
+
+  it.each([
+    { values: ['"foo"'], expected: true },
+    { values: ['"foo"', '"foo"'], expected: false },
+  ])("reads the response ETag from $values", function ({ values, expected }) {
+    expect(
+      fresh({ "if-none-match": 'W/"foo"' }, response({ etag: values })),
+    ).toBe(expected);
+  });
+
+  describe("with date validators", function () {
+    const date = "Sun, 06 Nov 1994 08:49:37 GMT";
+
+    it.each([
+      { value: [date], expected: true },
+      { value: [date, date], expected: false },
+    ])("reads the request date from $value", function ({ value, expected }) {
+      const res = response({ "last-modified": date });
+      expect(fresh({ "if-modified-since": value }, res)).toBe(expected);
+    });
+
+    it.each([
+      { value: [date], expected: true },
+      { value: [date, date], expected: false },
+      { value: 1, expected: false },
+    ])("reads the response date from $value", function ({ value, expected }) {
+      const res = response({ "last-modified": value });
+      expect(fresh({ "if-modified-since": date }, res)).toBe(expected);
+    });
+
+    it.each(["", [""]])(
+      "gives the empty If-None-Match value %j precedence over If-Modified-Since",
+      function (value) {
+        const reqHeaders = {
+          "if-none-match": value,
+          "if-modified-since": date,
+        };
+        expect(fresh(reqHeaders, response({ "last-modified": date }))).toBe(
+          false,
+        );
+      },
+    );
   });
 
   it.each([
@@ -45,6 +125,61 @@ describe("fresh(reqHeaders, res)", function () {
   });
 
   describe("when requested with If-None-Match", function () {
+    it.each([
+      ['"foo", garbage', '"foo"'],
+      ['garbage, "foo"', '"foo"'],
+      ['"foo", "unterminated', '"foo"'],
+      ['"foo" "bar"', '"foo"'],
+      ['"foo", "a""b"', '"foo"'],
+      ['"foo", w/"bar"', '"foo"'],
+      ['"foo", W/bar', '"foo"'],
+      ['W/ "foo"', '"foo"'],
+      ['"foo"', '"foo", "bar"'],
+      ['"foo"', '"foo" '],
+      ['"foo"', 'W/W/"foo"'],
+      ['""', '"'],
+      ["foo", "foo"],
+      ["W/foo", "foo"],
+      ['"', '"'],
+      ['"foo","bar"', '"foo","bar"'],
+      ['W/"foo","bar"', '"foo","bar"'],
+    ])("rejects malformed validators %j and %j", function (field, etag) {
+      expect(fresh({ "if-none-match": field }, response({ etag }))).toBe(false);
+    });
+
+    it.each([
+      ['"foo bar"', '"foo bar"'],
+      ['"foo", "a b"', '"foo"'],
+      ['"foo", "a\x7fb"', '"foo"'],
+      ['"foo", "\u0100"', '"foo"'],
+    ])(
+      "compares tag contents as supplied in %j and %j",
+      function (field, etag) {
+        expect(fresh({ "if-none-match": field }, response({ etag }))).toBe(
+          true,
+        );
+      },
+    );
+
+    it("does not match a tag across list boundaries", function () {
+      const res = response({ etag: '","' });
+      expect(fresh({ "if-none-match": '"a","b"' }, res)).toBe(false);
+    });
+
+    it.each([
+      [', \t, W/"foo", ,', '"foo"'],
+      ['"foo",', '"foo"'],
+      ['"foo", ', '"foo"'],
+      ['"foo"  ', '"foo"'],
+      ['W/"foo",', '"foo"'],
+      ['W/"foo"\t, "bar" \t', '"foo"'],
+      ['""', 'W/""'],
+      ['"a\\b"', '"a\\b"'],
+      ['W/"\xff"', '"\xff"'],
+    ])("matches valid validators %j and %j", function (field, etag) {
+      expect(fresh({ "if-none-match": field }, response({ etag }))).toBe(true);
+    });
+
     describe("when ETags match", function () {
       it("should be fresh", function () {
         const reqHeaders = { "if-none-match": '"foo"' };
@@ -54,8 +189,8 @@ describe("fresh(reqHeaders, res)", function () {
     });
 
     describe("when ETags mismatch", function () {
-      it("should be stale", function () {
-        const reqHeaders = { "if-none-match": '"foo"' };
+      it.each(['"foo"', 'W/"foo"'])("should be stale for %s", function (value) {
+        const reqHeaders = { "if-none-match": value };
         const res = response({ etag: '"bar"' });
         expect(fresh(reqHeaders, res)).toBe(false);
       });
@@ -276,9 +411,10 @@ describe("fresh(reqHeaders, res)", function () {
 
   describe("when requested with Cache-Control: no-cache", function () {
     it("should be stale", function () {
-      const reqHeaders = { "cache-control": " no-cache" };
+      const req = new IncomingMessage(new Socket());
+      req.headers["cache-control"] = " no-cache";
       const res = response({});
-      expect(fresh(reqHeaders, res)).toBe(false);
+      expect(fresh(req.headers, res)).toBe(false);
     });
 
     describe("when ETags match", function () {
@@ -324,7 +460,9 @@ describe("fresh(reqHeaders, res)", function () {
   });
 });
 
-function response(headers: Record<string, string>): ResponseHeaders {
+function response(
+  headers: Record<string, ReturnType<ResponseHeaders["getHeader"]>>,
+): ResponseHeaders {
   return {
     getHeader(name) {
       return headers[name];
