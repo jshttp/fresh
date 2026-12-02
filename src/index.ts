@@ -18,54 +18,154 @@ const ASCTIME_DATE =
 const GMT = 0x676d74;
 const TICKS_PER_DAY = 24 * 60 * 61;
 
-export interface RequestHeaders {
-  "if-modified-since"?: string | readonly string[] | null | undefined;
-  "if-none-match"?: string | readonly string[] | null | undefined;
+export type HeaderValue =
+  string | readonly string[] | number | null | undefined;
+
+/** Lowercase request headers read by {@link fresh} when checking for a 304. */
+export interface FreshHeaders {
+  /**
+   * An HTTP-date. The response is fresh if Last-Modified is at or before this
+   * date. If-None-Match takes precedence.
+   */
+  "if-modified-since"?: HeaderValue;
+  /**
+   * An ETag list or `*`. The response is fresh if an ETag matches using weak
+   * comparison, or if `*` matches the selected representation.
+   */
+  "if-none-match"?: HeaderValue;
 }
 
-export interface ResponseHeaders {
-  getHeader(name: string): string | string[] | number | null | undefined;
+/** Lowercase request headers read by {@link preconditionFailed} when checking for a 412. */
+export interface PreconditionHeaders {
+  /**
+   * An ETag list or `*`. The precondition passes if an ETag matches using strong
+   * comparison, or if `*` matches the selected representation. This header takes
+   * precedence over If-Unmodified-Since.
+   */
+  "if-match"?: HeaderValue;
+  /**
+   * An HTTP-date. The precondition fails if Last-Modified is later than this
+   * date. If-Match takes precedence.
+   */
+  "if-unmodified-since"?: HeaderValue;
+}
+
+/** Lowercase request headers read by {@link allowsRange} when evaluating If-Range. */
+export interface RangeHeaders {
+  /**
+   * A single strong ETag or HTTP-date. An exact match lets the caller continue
+   * processing Range. Date matching requires `lastModifiedIsStrong`.
+   */
+  "if-range"?: HeaderValue;
+}
+
+/**
+ * A lowercase-keyed request header map, such as Node.js `req.headers` or
+ * `req.headersDistinct`. Each helper reads only the fields it needs.
+ */
+export type Headers = Readonly<Record<string, HeaderValue>>;
+
+/** A response that provides validators through a header getter. */
+export interface Response {
+  /** Read `etag` or `last-modified` by its lowercase name as needed. */
+  getHeader(name: string): HeaderValue;
 }
 
 /**
  * Check freshness of the response using request and response headers.
  */
-export function fresh(
-  reqHeaders: RequestHeaders,
-  res: ResponseHeaders,
-): boolean {
-  const noneMatch = listHeader(reqHeaders["if-none-match"]);
-  if (noneMatch !== undefined) {
-    if (noneMatch === "") return false;
-    if (noneMatch === "*") return true;
+export function fresh(headers: FreshHeaders | Headers, res: Response): boolean {
+  const noneMatch = listHeader(headers["if-none-match"]);
+  if (noneMatch !== undefined) return matchesTag(noneMatch, res, false);
 
-    const etag = singleHeader(res.getHeader("etag"));
-    if (typeof etag === "string") return hasTag(noneMatch, etag);
-    return false;
-  }
-
-  const modifiedSince = singleHeader(reqHeaders["if-modified-since"]);
-  if (typeof modifiedSince !== "string") return false;
+  const modifiedSince = singleHeader(headers["if-modified-since"]);
+  if (modifiedSince === undefined) return false;
 
   const lastModified = singleHeader(res.getHeader("last-modified"));
   return (
-    typeof lastModified === "string" &&
+    lastModified !== undefined &&
     parseHttpDate(lastModified) <= parseHttpDate(modifiedSince)
   );
 }
 
-function listHeader(
-  value: string | readonly string[] | null | undefined,
-): string | undefined {
+/**
+ * Return true when a GET or HEAD precondition calls for a 412 response.
+ */
+export function preconditionFailed(
+  headers: PreconditionHeaders | Headers,
+  res: Response,
+): boolean {
+  const match = listHeader(headers["if-match"]);
+  if (match !== undefined) return !matchesTag(match, res, true);
+
+  const unmodifiedSince = singleHeader(headers["if-unmodified-since"]);
+  if (unmodifiedSince === undefined) return false;
+
+  const lastModified = singleHeader(res.getHeader("last-modified"));
+  return (
+    lastModified !== undefined &&
+    parseHttpDate(lastModified) > parseHttpDate(unmodifiedSince)
+  );
+}
+
+export interface AllowsRangeOptions {
+  /**
+   * Allow an exact date match for If-Range. Set this to true only when the
+   * representation could not have changed twice in the second indicated by
+   * Last-Modified. Otherwise, a date-based If-Range falls back to a full response.
+   *
+   * @defaultValue false
+   * @see https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2
+   */
+  lastModifiedIsStrong?: boolean;
+}
+
+/**
+ * Return true when If-Range is absent or matches the selected representation.
+ */
+export function allowsRange(
+  headers: RangeHeaders | Headers,
+  res: Response,
+  options?: AllowsRangeOptions,
+): boolean {
+  const value = headers["if-range"];
+  if (value == null) return true;
+
+  const ifRange = singleHeader(value);
+  if (ifRange === undefined) return false;
+
+  // Supports strong etags only.
+  if (ifRange.charCodeAt(0) === DOUBLE_QUOTE) {
+    return (
+      ifRange.indexOf('"', 1) === ifRange.length - 1 &&
+      ifRange === singleHeader(res.getHeader("etag"))
+    );
+  }
+
+  if (!options?.lastModifiedIsStrong) return false;
+  const lastModified = singleHeader(res.getHeader("last-modified"));
+  return (
+    lastModified !== undefined &&
+    parseHttpDate(lastModified) === parseHttpDate(ifRange)
+  );
+}
+
+function matchesTag(field: string, res: Response, strong: boolean): boolean {
+  if (field === "") return false;
+  if (field === "*") return true;
+
+  const etag = singleHeader(res.getHeader("etag"));
+  return etag !== undefined && hasTag(field, etag, strong);
+}
+
+function listHeader(value: HeaderValue): string | undefined {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
     return value.length === 1 ? value[0] : value.join(", ");
   }
 }
 
-function singleHeader(
-  value: string | readonly string[] | number | null | undefined,
-): string | undefined {
+function singleHeader(value: HeaderValue | number): string | undefined {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
     return value.length === 1 ? value[0] : undefined;
@@ -214,9 +314,12 @@ function readTwoDigits(date: string, offset: number): number {
   return tens >>> 0 <= 9 && ones >>> 0 <= 9 ? tens * 10 + ones : NaN;
 }
 
-function hasTag(field: string, etag: string): boolean {
+function hasTag(field: string, tag: string, strong: boolean): boolean {
   const len = field.length;
-  const tag = etag.startsWith("W/") ? etag.slice(2) : etag;
+  if (tag.startsWith("W/")) {
+    if (strong) return false;
+    tag = tag.slice(2);
+  }
 
   let matched = false;
   let index = 0;
@@ -230,9 +333,11 @@ function hasTag(field: string, etag: string): boolean {
       continue;
     }
 
+    let skipMatch = false;
     if (code !== DOUBLE_QUOTE) {
       if (!field.startsWith('W/"', index)) return false;
       index += 2;
+      skipMatch = strong;
     }
 
     const start = index;
@@ -240,10 +345,12 @@ function hasTag(field: string, etag: string): boolean {
     if (index === 0) return false;
 
     // Fast path optimized return for single tags.
-    if (index === len) return matched || field.slice(start) === tag;
+    if (index === len) {
+      return matched || (!skipMatch && field.slice(start) === tag);
+    }
 
     // Continue validating list boundaries after a match.
-    if (!matched) {
+    if (!matched && !skipMatch) {
       matched = index - start === tag.length && field.startsWith(tag, start);
     }
 

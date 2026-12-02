@@ -2,7 +2,12 @@ import { once } from "node:events";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { fresh, type ResponseHeaders } from "./index.js";
+import {
+  allowsRange,
+  fresh,
+  preconditionFailed,
+  type Response,
+} from "./index.js";
 
 describe("fresh(reqHeaders, res)", function () {
   it("accepts Node.js request headers and a server response", function () {
@@ -665,9 +670,196 @@ describe("fresh(reqHeaders, res)", function () {
   });
 });
 
+describe("preconditionFailed(reqHeaders, res)", function () {
+  const date = "Sat, 01 Jan 2000 00:00:00 GMT";
+  const older = "Fri, 31 Dec 1999 23:59:59 GMT";
+  const newer = "Sat, 01 Jan 2000 00:00:01 GMT";
+
+  it.each([
+    { field: '"foo,bar"', etag: '"foo,bar"', expected: false },
+    { field: ['W/"foo,bar"', '"foo,bar"'], etag: '"foo,bar"', expected: false },
+    { field: '"other", "foo,bar" ', etag: ['"foo,bar"'], expected: false },
+    { field: 'W/"foo,bar"', etag: '"foo,bar"', expected: true },
+    { field: '"foo,bar"', etag: 'W/"foo,bar"', expected: true },
+    { field: 'W/"foo,bar"', etag: 'W/"foo,bar"', expected: true },
+    { field: '"foo,bar"', etag: undefined, expected: true },
+    { field: '"foo,bar", broken', etag: '"foo,bar"', expected: true },
+    { field: ["*", '"foo,bar"'], etag: '"foo,bar"', expected: true },
+    { field: "", etag: '"foo,bar"', expected: true },
+  ])(
+    "checks If-Match $field against $etag",
+    function ({ field, etag, expected }) {
+      expect(
+        preconditionFailed({ "if-match": field }, response({ etag })),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { value: older, lastModified: date, expected: true },
+    { value: date, lastModified: date, expected: false },
+    { value: newer, lastModified: date, expected: false },
+    { value: [older], lastModified: date, expected: true },
+    { value: [older, older], lastModified: date, expected: false },
+    { value: "December 31, 1999", lastModified: date, expected: false },
+    { value: older, lastModified: "invalid", expected: false },
+    { value: older, lastModified: null, expected: false },
+  ])(
+    "checks If-Unmodified-Since $value against $lastModified",
+    function ({ value, lastModified, expected }) {
+      expect(
+        preconditionFailed(
+          { "if-unmodified-since": value },
+          response({ "last-modified": lastModified }),
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { match: '"current"', since: older, expected: false },
+    { match: '"other"', since: newer, expected: true },
+    { match: null, since: older, expected: true },
+  ])(
+    "gives If-Match $match precedence over If-Unmodified-Since",
+    function ({ match, since, expected }) {
+      const res = response({ etag: '"current"', "last-modified": date });
+      expect(
+        preconditionFailed(
+          {
+            "if-match": match,
+            "if-unmodified-since": since,
+          },
+          res,
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { match: '"other"', expected: true },
+    { match: '"current"', expected: false },
+  ])(
+    "checks If-Match $match before freshness on GET and HEAD",
+    function ({ match, expected }) {
+      const reqHeaders = { "if-match": match, "if-none-match": '"current"' };
+      const res = response({ etag: '"current"' });
+      expect(preconditionFailed(reqHeaders, res)).toBe(expected);
+      expect(fresh(reqHeaders, res)).toBe(true);
+    },
+  );
+
+  it("accepts If-Match: * without requiring an ETag", function () {
+    const getHeader = vi.fn(() => undefined);
+    expect(preconditionFailed({ "if-match": ["*"] }, { getHeader })).toBe(
+      false,
+    );
+    expect(getHeader).not.toHaveBeenCalled();
+  });
+
+  it("ignores If-Modified-Since when checking for 412", function () {
+    const req = new IncomingMessage(new Socket());
+    req.headers["if-modified-since"] = date;
+    const getHeader = vi.fn(() => date);
+    expect(preconditionFailed(req.headers, { getHeader })).toBe(false);
+    expect(getHeader).not.toHaveBeenCalled();
+  });
+});
+
+describe("allowsRange(reqHeaders, res)", function () {
+  const date = "Sat, 01 Jan 2000 00:00:00 GMT";
+  const strongDate = { lastModifiedIsStrong: true };
+
+  it.each([{}, { "if-range": null }])(
+    "allows Range without If-Range in %j",
+    function (reqHeaders) {
+      const getHeader = vi.fn(() => undefined);
+      expect(allowsRange(reqHeaders, { getHeader })).toBe(true);
+      expect(getHeader).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows a request with Range as its only header", function () {
+    const req = new IncomingMessage(new Socket());
+    req.headers.range = "bytes=0-99";
+    const getHeader = vi.fn(() => undefined);
+
+    expect(allowsRange(req.headers, { getHeader })).toBe(true);
+    expect(getHeader).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { value: '"foo,bar"', etag: '"foo,bar"', expected: true },
+    { value: ['"foo"'], etag: ['"foo"'], expected: true },
+    { value: '"foo"', etag: '"bar"', expected: false },
+    { value: '"foo"', etag: 'W/"foo"', expected: false },
+    { value: 'W/"foo"', etag: '"foo"', expected: false },
+    { value: 'W/"foo"', etag: 'W/"foo"', expected: false },
+    { value: '"foo"', etag: undefined, expected: false },
+    { value: '"foo"', etag: ['"foo"', '"foo"'], expected: false },
+    { value: ['"foo"', '"foo"'], etag: '"foo"', expected: false },
+    { value: '"foo", "bar"', etag: '"foo", "bar"', expected: false },
+    { value: '"foo bar"', etag: '"foo bar"', expected: true },
+    { value: '"\u0100\x7f"', etag: '"\u0100\x7f"', expected: true },
+    { value: '""', etag: '""', expected: true },
+    { value: '"foo', etag: '"foo', expected: false },
+    { value: '"foo" ', etag: '"foo" ', expected: false },
+    { value: "*", etag: "*", expected: false },
+    { value: "", etag: "", expected: false },
+    { value: 1, etag: '"foo"', expected: false },
+  ])(
+    "checks If-Range $value against ETag $etag",
+    function ({ value, etag, expected }) {
+      expect(allowsRange({ "if-range": value }, response({ etag }))).toBe(
+        expected,
+      );
+    },
+  );
+
+  it.each([
+    { value: date, lastModified: date, expected: true },
+    { value: [date], lastModified: [date], expected: true },
+    {
+      value: "Sat Jan  1 00:00:00 2000",
+      lastModified: date,
+      expected: true,
+    },
+    {
+      value: "Sat, 01 Jan 2000 00:00:01 GMT",
+      lastModified: date,
+      expected: false,
+    },
+    {
+      value: "Fri, 31 Dec 1999 23:59:59 GMT",
+      lastModified: date,
+      expected: false,
+    },
+    { value: date, lastModified: undefined, expected: false },
+    { value: date, lastModified: [date, date], expected: false },
+    { value: "invalid", lastModified: "invalid", expected: false },
+  ])(
+    "checks If-Range $value against strong Last-Modified $lastModified",
+    function ({ value, lastModified, expected }) {
+      expect(
+        allowsRange(
+          { "if-range": value },
+          response({ "last-modified": lastModified }),
+          strongDate,
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it("requires the caller to establish that Last-Modified is strong", function () {
+    const getHeader = vi.fn(() => date);
+    expect(allowsRange({ "if-range": date }, { getHeader })).toBe(false);
+    expect(getHeader).not.toHaveBeenCalled();
+  });
+});
+
 function response(
-  headers: Record<string, ReturnType<ResponseHeaders["getHeader"]>>,
-): ResponseHeaders {
+  headers: Record<string, ReturnType<Response["getHeader"]>>,
+): Response {
   return {
     getHeader(name) {
       return headers[name];
