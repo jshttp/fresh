@@ -26,14 +26,9 @@ export function fresh(
   reqHeaders: RequestHeaders,
   res: ResponseHeaders,
 ): boolean {
-  const noneMatchHeader = reqHeaders["if-none-match"];
-  const noneMatch =
-    typeof noneMatchHeader === "object"
-      ? noneMatchHeader.join(", ")
-      : noneMatchHeader;
-
+  const noneMatch = listHeader(reqHeaders["if-none-match"]);
   if (noneMatch !== undefined) {
-    if (!noneMatch) return false;
+    if (noneMatch === "") return false;
     if (noneMatch === "*") return true;
 
     const etag = singleHeader(res.getHeader("etag"));
@@ -42,27 +37,34 @@ export function fresh(
   }
 
   const modifiedSince = singleHeader(reqHeaders["if-modified-since"]);
-  if (!modifiedSince) return false;
+  if (typeof modifiedSince !== "string") return false;
 
   const lastModified = singleHeader(res.getHeader("last-modified"));
   return (
-    !!lastModified &&
+    typeof lastModified === "string" &&
     parseHttpDate(lastModified) <= parseHttpDate(modifiedSince)
   );
+}
+
+function listHeader(
+  value: string | readonly string[] | undefined,
+): string | undefined {
+  if (typeof value !== "object") return value;
+  return value.length === 1 ? value[0] : value.join(", ");
 }
 
 function singleHeader(
   value: string | readonly string[] | number | undefined,
 ): string | number | undefined {
   if (typeof value !== "object") return value;
-  if (value?.length === 1) return value[0];
+  return value.length === 1 ? value[0] : undefined;
 }
 
 /**
  * Parse an HTTP date into a timestamp.
  */
-function parseHttpDate(date: string | number): number {
-  const timestamp = Date.parse(date as string);
+function parseHttpDate(date: string): number {
+  const timestamp = Date.parse(date);
 
   // Guard against libraries that patch Date.parse to return a Date.
   return typeof timestamp === "number" ? timestamp : NaN;

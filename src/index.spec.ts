@@ -42,6 +42,7 @@ describe("fresh(reqHeaders, res)", function () {
 
   it.each([
     { values: ['"other"', 'W/"foo,bar"'], expected: true },
+    { values: ['W/"foo,bar"'], expected: true },
     { values: ["*"], expected: true },
     { values: ["*", '"foo,bar"'], expected: false },
     { values: ['"foo,bar"', "*"], expected: false },
@@ -80,9 +81,9 @@ describe("fresh(reqHeaders, res)", function () {
       expect(fresh({ "if-modified-since": date }, res)).toBe(expected);
     });
 
-    it.each(["", [""]])(
-      "gives the empty If-None-Match value %j precedence over If-Modified-Since",
-      function (value) {
+    it.each([{ value: "" }, { value: [""] }])(
+      "gives the empty If-None-Match value $value precedence over If-Modified-Since",
+      function ({ value }) {
         const reqHeaders = {
           "if-none-match": value,
           "if-modified-since": date,
@@ -143,6 +144,9 @@ describe("fresh(reqHeaders, res)", function () {
       ['"', '"'],
       ['"foo","bar"', '"foo","bar"'],
       ['W/"foo","bar"', '"foo","bar"'],
+      ['W/"foo","bar"', 'W/"foo","bar"'],
+      ['W/"foo', 'W/"foo'],
+      ["W/foo", "W/foo"],
     ])("rejects malformed validators %j and %j", function (field, etag) {
       expect(fresh({ "if-none-match": field }, response({ etag }))).toBe(false);
     });
@@ -161,10 +165,18 @@ describe("fresh(reqHeaders, res)", function () {
       },
     );
 
-    it("does not match a tag across list boundaries", function () {
-      const res = response({ etag: '","' });
-      expect(fresh({ "if-none-match": '"a","b"' }, res)).toBe(false);
-    });
+    it.each([
+      ['"a","b"', false],
+      ['"a","b", "c"', false],
+      ['"a","b", ",", "c"', true],
+      ['"a","b", ",", broken', false],
+    ])(
+      "checks tag boundaries and trailing entries in %j",
+      function (field, expected) {
+        const res = response({ etag: '","' });
+        expect(fresh({ "if-none-match": field }, res)).toBe(expected);
+      },
+    );
 
     it.each([
       [', \t, W/"foo", ,', '"foo"'],
@@ -173,6 +185,8 @@ describe("fresh(reqHeaders, res)", function () {
       ['"foo"  ', '"foo"'],
       ['W/"foo",', '"foo"'],
       ['W/"foo"\t, "bar" \t', '"foo"'],
+      ['"other", \t "foo"', '"foo"'],
+      ['W/"foo,bar"', 'W/"foo,bar"'],
       ['""', 'W/""'],
       ['"a\\b"', '"a\\b"'],
       ['W/"\xff"', '"\xff"'],
