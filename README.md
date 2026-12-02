@@ -96,21 +96,6 @@ const isFresh = fresh(reqHeaders, {
 });
 ```
 
-## Known Issues
-
-This module is designed to only follow the HTTP specifications, not
-to work-around all kinds of client bugs (especially since this module
-typically does not receive enough information to understand what the
-client actually is).
-
-There is a known issue that in certain versions of Safari, Safari
-will incorrectly make a request that allows this module to validate
-freshness of the resource even when Safari does not have a
-representation of the resource in the cache. The module
-[jumanji](https://www.npmjs.com/package/jumanji) can be used in
-an Express application to work-around this issue and also provides
-links to further reading on this Safari bug.
-
 ## License
 
 [MIT](LICENSE)
