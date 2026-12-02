@@ -300,6 +300,186 @@ describe("fresh(reqHeaders, res)", function () {
   });
 
   describe("when requested with If-Modified-Since", function () {
+    it.each([
+      "Sun, 06 Nov 1994 08:49:37 GMT",
+      "Mon, 06 Nov 1994 08:49:37 GMT",
+      "sUn, 06 nOv 1994 08:49:37 gMt",
+      "Sun Nov  6 08:49:37 1994",
+      "Mon Nov  6 08:49:37 1994",
+      "sUn nOv  6 08:49:37 1994",
+      "Sun Nov 06 08:49:37 1994",
+    ])("compares HTTP dates in UTC for %s", function (date) {
+      const earlier = { "if-modified-since": "Sun, 06 Nov 1994 08:49:36 GMT" };
+      const equal = { "if-modified-since": "Sun, 06 Nov 1994 08:49:37 GMT" };
+      const res = response({ "last-modified": date });
+
+      expect(fresh(earlier, res)).toBe(false);
+      expect(fresh(equal, res)).toBe(true);
+      expect(
+        fresh(
+          { "if-modified-since": date },
+          response({
+            "last-modified": equal["if-modified-since"],
+          }),
+        ),
+      ).toBe(true);
+    });
+
+    it.each(
+      [
+        "JAN",
+        "FEB",
+        "MAR",
+        "APR",
+        "MAY",
+        "JUN",
+        "JUL",
+        "AUG",
+        "SEP",
+        "OCT",
+        "NOV",
+        "DEC",
+      ].map((month, index) => ({ month, index })),
+    )("orders dates with month $month", function ({ month, index }) {
+      const start = Date.UTC(2000, index, 1);
+      const date = `Sat, 01 ${month} 2000 00:00:00 GMT`;
+      const res = response({ "last-modified": date });
+
+      expect(
+        fresh(
+          { "if-modified-since": new Date(start - 1000).toUTCString() },
+          res,
+        ),
+      ).toBe(false);
+      expect(
+        fresh({ "if-modified-since": new Date(start).toUTCString() }, res),
+      ).toBe(true);
+      expect(
+        fresh(
+          { "if-modified-since": date },
+          response({ "last-modified": new Date(start).toUTCString() }),
+        ),
+      ).toBe(true);
+    });
+
+    it.each([
+      "1994-11-06T08:49:37Z",
+      "Sun, 06 Nov 1994 08:49:37 UTC",
+      "Sun, 06 Nov 1994 08:49:37 GMT+0000",
+      "Sun, /@ Nov 1994 08:49:37 GMT",
+      "Sun, 06 Nov 1994 08.49:37 GMT",
+      "Sun, 06 Nov 1994 08:3C:37 GMT",
+      "Sun, 06 Xyz 1994 08:49:37 GMT",
+      "Sun, 06 JaŮ 1994 08:49:37 GMT",
+      "Sun, 06 Nov 1994 08:49:37 GMŔ",
+      "SuŮ, 06 Nov 1994 08:49:37 GMT",
+      "Foo, 06 Nov 1994 08:49:37 GMT",
+      "Foo Nov  6 08:49:37 1994",
+      "Foo, 06-Nov-94 08:49:37 GMT",
+      "Sun, 06-Nov-94 08:49:37 GMT",
+      "123, 06 Nov 1994 08:49:37 GMT",
+      "F0o, 06 Nov 1994 08:49:37 GMT",
+      "Fo{, 06 Nov 1994 08:49:37 GMT",
+      "Fóo, 06 Nov 1994 08:49:37 GMT",
+      "F0o Nov  6 08:49:37 1994",
+      "F0o, 06-Nov-94 08:49:37 GMT",
+      "Funday, 06-Nov-94 08:49:37 GMT",
+      "Sat, 00 Jan 2000 00:00:00 GMT",
+      "Sat, 32 Jan 2000 00:00:00 GMT",
+      "Sun, 06 Nov 1994 24:00:00 GMT",
+      "Sun, 06 Nov 1994 23:59:61 GMT",
+      "Sun, 06 Nov 1994 08:49:37 GMT\n",
+    ])("rejects invalid HTTP dates %j", function (date) {
+      expect(
+        fresh(
+          { "if-modified-since": date },
+          response({
+            "last-modified": "Sat, 01 Jan 2000 00:00:00 GMT",
+          }),
+        ),
+      ).toBe(false);
+      expect(
+        fresh(
+          { "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT" },
+          response({ "last-modified": date }),
+        ),
+      ).toBe(false);
+    });
+
+    it.each([
+      "Sat, 01 Jan 2000 00:00:00 GMT",
+      "Mon, 31 Jan 2000 00:00:00 GMT",
+      "Tue, 29 Feb 2100 00:00:00 GMT",
+      "Tue, 30 Feb 2000 00:00:00 GMT",
+      "Wed, 31 Apr 2024 00:00:00 GMT",
+    ])(
+      "accepts days 1 through 31 without checking the month length in %s",
+      function (date) {
+        const res = response({ "last-modified": date });
+
+        expect(fresh({ "if-modified-since": date }, res)).toBe(true);
+      },
+    );
+
+    it("accepts second 60 outside the last minute of the day", function () {
+      const date = "Sun, 06 Nov 1994 08:49:60 GMT";
+      expect(
+        fresh(
+          { "if-modified-since": date },
+          response({ "last-modified": date }),
+        ),
+      ).toBe(true);
+    });
+
+    it("orders a leap second between the seconds around it", function () {
+      const leap = response({
+        "last-modified": "Sat, 31 Dec 2016 23:59:60 GMT",
+      });
+      expect(
+        fresh({ "if-modified-since": "Sat, 31 Dec 2016 23:59:59 GMT" }, leap),
+      ).toBe(false);
+      expect(
+        fresh({ "if-modified-since": "Sat, 31 Dec 2016 23:59:60 GMT" }, leap),
+      ).toBe(true);
+      expect(
+        fresh({ "if-modified-since": "Sun, 01 Jan 2017 00:00:00 GMT" }, leap),
+      ).toBe(true);
+      expect(
+        fresh(
+          { "if-modified-since": "Sat, 31 Dec 2016 23:59:60 GMT" },
+          response({
+            "last-modified": "Sun, 01 Jan 2017 00:00:00 GMT",
+          }),
+        ),
+      ).toBe(false);
+    });
+
+    it("applies the RFC 850 year cutoff to the date and time", function () {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(Date.UTC(2026, 11, 2, 12));
+        const now = { "if-modified-since": "Wed, 02 Dec 2026 12:00:00 GMT" };
+        const boundary = {
+          "if-modified-since": "Wed, 02 Dec 2076 12:00:00 GMT",
+        };
+        const future = response({
+          "last-modified": "wEDNESDAY, 02-dEc-76 12:00:00 gMt",
+        });
+        const past = response({
+          "last-modified": "Thursday, 02-Dec-76 12:00:01 GMT",
+        });
+
+        expect(fresh(now, future)).toBe(false);
+        expect(fresh(boundary, future)).toBe(true);
+        expect(fresh(now, past)).toBe(true);
+        expect(
+          fresh({ "if-modified-since": "Thu, 02 Dec 1976 12:00:00 GMT" }, past),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     describe("when modified since the date", function () {
       it("should be stale", function () {
         const reqHeaders = {
