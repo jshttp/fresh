@@ -55,6 +55,7 @@ describe("fresh(reqHeaders, res)", function () {
   it.each([
     { values: ['"foo"'], expected: true },
     { values: ['"foo"', '"foo"'], expected: false },
+    { values: null, expected: false },
   ])("reads the response ETag from $values", function ({ values, expected }) {
     expect(
       fresh({ "if-none-match": 'W/"foo"' }, response({ etag: values })),
@@ -67,6 +68,7 @@ describe("fresh(reqHeaders, res)", function () {
     it.each([
       { value: [date], expected: true },
       { value: [date, date], expected: false },
+      { value: null, expected: false },
     ])("reads the request date from $value", function ({ value, expected }) {
       const res = response({ "last-modified": date });
       expect(fresh({ "if-modified-since": value }, res)).toBe(expected);
@@ -76,9 +78,18 @@ describe("fresh(reqHeaders, res)", function () {
       { value: [date], expected: true },
       { value: [date, date], expected: false },
       { value: 1, expected: false },
+      { value: null, expected: false },
     ])("reads the response date from $value", function ({ value, expected }) {
       const res = response({ "last-modified": value });
       expect(fresh({ "if-modified-since": date }, res)).toBe(expected);
+    });
+
+    it("falls back to If-Modified-Since when If-None-Match is null", function () {
+      const reqHeaders = {
+        "if-none-match": null,
+        "if-modified-since": date,
+      };
+      expect(fresh(reqHeaders, response({ "last-modified": date }))).toBe(true);
     });
 
     it.each([{ value: "" }, { value: [""] }])(

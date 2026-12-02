@@ -19,12 +19,12 @@ const GMT = 0x676d74;
 const TICKS_PER_DAY = 24 * 60 * 61;
 
 export interface RequestHeaders {
-  "if-modified-since"?: string | readonly string[] | undefined;
-  "if-none-match"?: string | readonly string[] | undefined;
+  "if-modified-since"?: string | readonly string[] | null | undefined;
+  "if-none-match"?: string | readonly string[] | null | undefined;
 }
 
 export interface ResponseHeaders {
-  getHeader(name: string): string | string[] | number | undefined;
+  getHeader(name: string): string | string[] | number | null | undefined;
 }
 
 /**
@@ -55,17 +55,21 @@ export function fresh(
 }
 
 function listHeader(
-  value: string | readonly string[] | undefined,
+  value: string | readonly string[] | null | undefined,
 ): string | undefined {
-  if (typeof value !== "object") return value;
-  return value.length === 1 ? value[0] : value.join(", ");
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value.length === 1 ? value[0] : value.join(", ");
+  }
 }
 
 function singleHeader(
-  value: string | readonly string[] | number | undefined,
-): string | number | undefined {
-  if (typeof value !== "object") return value;
-  return value.length === 1 ? value[0] : undefined;
+  value: string | readonly string[] | number | null | undefined,
+): string | undefined {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value.length === 1 ? value[0] : undefined;
+  }
 }
 
 /**
