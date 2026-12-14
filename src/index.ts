@@ -152,7 +152,7 @@ export function allowsRange(
 
 function matchesTag(field: string, res: Response, strong: boolean): boolean {
   if (field === "") return false;
-  if (field === "*") return true;
+  if (field.replace(/^[ \t]+|[ \t]+$/g, "") === "*") return true;
 
   const etag = singleHeader(res.getHeader("etag"));
   return etag !== undefined && hasTag(field, etag, strong);

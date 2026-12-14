@@ -307,6 +307,15 @@ describe("fresh(reqHeaders, res)", function () {
         expect(fresh(reqHeaders, res)).toBe(true);
       });
 
+      it.each([" *", "* ", "\t*\t"])(
+        "should be fresh with optional whitespace in %j",
+        function (value) {
+          const reqHeaders = { "if-none-match": value };
+          const res = response({ etag: '"foo"' });
+          expect(fresh(reqHeaders, res)).toBe(true);
+        },
+      );
+
       it("should get ignored if not only value", function () {
         const reqHeaders = { "if-none-match": '*, "bar"' };
         const res = response({ etag: '"foo"' });
